@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Статистика просмотров</title>
+<style>
+:root{--page:#0b0b0b;--surf:#191919;--surf2:#222;--ink:#efefef;--mute:#9c9c9c;--grid:#303030;--axis:#474747;
+  --line:rgba(255,255,255,.10);--s1:#338ced;--q0:#2a2a2a;--q1:#1757ac;--q2:#257de0;--q3:#519ced;--q4:#9ecbf6;
+  --sel:#1c2733;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--page);color:var(--ink);
+  font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:13px;letter-spacing:.04em}
+button{font:inherit;color:inherit}
+[hidden]{display:none!important}
+/* вход */
+#gate{min-height:100vh;display:grid;place-items:center;padding:24px}
+#gate form{background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:28px;width:min(360px,100%)}
+#gate h1{font-size:18px;font-weight:600;margin:0 0 4px}
+#gate p{color:var(--mute);margin:0 0 18px;font-size:13px}
+#gate label{display:block;font-size:12px;color:var(--mute);margin-bottom:6px}
+#gate input{width:100%;background:var(--page);border:1px solid var(--axis);border-radius:8px;padding:10px 12px;
+  color:var(--ink);font:inherit;outline:none}
+#gate input:focus{border-color:var(--s1)}
+#gate .go{margin-top:14px;width:100%;background:var(--s1);border:0;border-radius:8px;padding:10px;font-weight:600;
+  color:#fff;cursor:pointer}
+#gate .go:disabled{opacity:.6;cursor:default}
+#gate .err{color:#ef8f8f;font-size:13px;min-height:20px;margin-top:10px}
+/* шапка и фильтры */
+.wrap{max-width:1480px;margin:0 auto;padding:0 28px}
+header.top{display:flex;align-items:center;gap:16px;padding-top:22px;padding-bottom:6px;flex-wrap:wrap}
+header.top h1{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
+header.top .sub{color:var(--mute)}
+header.top .sp{flex:1}
+.st{color:var(--mute);font-size:13px}
+.st.bad{color:#ef8f8f}
+.btn{background:var(--surf);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+.btn:hover{border-color:var(--axis)}
+.filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:10px;padding-bottom:18px}
+.seg{display:inline-flex;background:var(--surf);border:1px solid var(--line);border-radius:8px;padding:2px}
+.seg button{background:none;border:0;border-radius:6px;padding:5px 12px;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed="true"]{background:var(--surf2);color:var(--ink)}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--sel);border:1px solid #2c4a6a;border-radius:8px;
+  padding:5px 6px 5px 12px}
+.chip button{background:none;border:0;cursor:pointer;color:var(--mute);padding:0 6px;font-size:16px;line-height:1}
+.hint{color:var(--mute);font-size:13px}
+main{display:grid;gap:16px;padding-bottom:40px}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+.card h2{font-size:15px;font-weight:600;margin:0 0 2px}
+.card .cap{color:var(--mute);font-size:12px;margin:0 0 12px}
+.empty{color:var(--mute);padding:18px 0}
+/* KPI */
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.kpi .l{color:var(--mute);font-size:13px}
+.kpi .v{font-size:28px;font-weight:600;line-height:1.15;margin-top:6px;letter-spacing:-.01em}
+.kpi .v small{font-size:15px;font-weight:500;color:var(--mute)}
+.kpi .h{color:var(--mute);font-size:12px;margin-top:4px}
+/* таблица */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{font-weight:500;color:var(--mute);font-size:12px;text-align:left;padding:6px 10px;border-bottom:1px solid var(--axis);
+  white-space:nowrap;vertical-align:bottom}
+td{padding:8px 10px;border-bottom:1px solid var(--grid);white-space:nowrap;vertical-align:middle}
+th.r,td.r{text-align:right}
+#tbl tbody tr{cursor:pointer}
+#tbl tbody tr:hover{background:var(--surf2)}
+#tbl tbody tr.on{background:var(--sel)}
+#tbl tbody tr.idle td{color:var(--mute)}
+.off{display:inline-block;margin-left:8px;font-size:11px;color:var(--mute);border:1px solid var(--axis);border-radius:4px;
+  padding:0 5px}
+.pw{background:none;border:1px dashed var(--axis);border-radius:6px;padding:1px 8px;cursor:pointer;color:var(--mute)}
+.pw.open{border-style:solid;color:var(--ink)}
+.strip{display:grid;grid-template-columns:repeat(var(--n),9px);gap:2px}
+.strip i{display:block;height:16px;border-radius:2px;background:var(--q0)}
+.strip i.a{background:var(--q1)}.strip i.b{background:var(--q2)}.strip i.c{background:var(--q3)}.strip i.d{background:var(--q4)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:var(--mute);font-size:12px;margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:9px;height:12px;border-radius:2px;display:inline-block}
+/* рейтинги */
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.rank{display:grid;grid-template-columns:minmax(0,240px) minmax(0,1fr) 112px;column-gap:12px;row-gap:0;align-items:center}
+.rank .lab,.rank .val{padding:4px 0;font-size:13px}
+.rank .lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank .lab b{font-weight:500;color:var(--mute);margin-right:6px}
+.rank .trk{height:22px;display:flex;align-items:center;border-left:1px solid var(--axis)}
+.rank .trk i{display:block;height:10px;background:var(--s1);border-radius:0 4px 4px 0;min-width:2px}
+.rank .trk i.z{background:none}
+.rank .val{text-align:right;color:var(--ink)}
+.rank .val span{color:var(--mute)}
+.rank .hov{display:contents}
+.rank .hov:hover>*{background:var(--surf2)}
+/* лента */
+#feed td.d{color:var(--mute);white-space:normal;min-width:220px}
+/* подсказка */
+#tip{position:fixed;z-index:9;pointer-events:none;background:#262626;border:1px solid var(--axis);border-radius:8px;
+  padding:6px 10px;font-size:12px;line-height:1.4;max-width:320px;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.foot{color:var(--mute);font-size:12px;padding-bottom:28px}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.charts{grid-template-columns:1fr}}
+@media (max-width:640px){.wrap{padding:0 14px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rank{grid-template-columns:minmax(0,150px) minmax(0,1fr) 92px}}
+</style>
+</head>
+<body>
+<div id="gate">
+  <form id="f" autocomplete="off">
+    <h1>Статистика просмотров</h1>
+    <p>Входы, просмотры слайдов и скачивания по паролям, которые вы выдали.</p>
+    <label for="pw">Пароль дашборда</label>
+    <input id="pw" type="password" autocomplete="current-password" autofocus>
+    <button class="go" id="go" type="submit">Открыть</button>
+    <div class="err" id="err" role="alert"></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="top wrap">
+    <h1>Статистика просмотров</h1>
+    <span class="sub" id="deck"></span>
+    <span class="sp"></span>
+    <span class="st" id="st" aria-live="polite"></span>
+    <button class="btn" id="upd" type="button">Обновить</button>
+    <button class="btn" id="out" type="button">Выйти</button>
+  </header>
+  <div class="filters wrap">
+    <div class="seg" id="per" role="group" aria-label="Период">
+      <button type="button" data-p="all" aria-pressed="true">Всё время</button>
+      <button type="button" data-p="30">30 дней</button>
+      <button type="button" data-p="7">7 дней</button>
+      <button type="button" data-p="1">Сегодня</button>
+    </div>
+    <span class="chip" id="chip" hidden><span id="chipt"></span><button type="button" id="chipx" aria-label="Снять фильтр">×</button></span>
+    <span class="hint" id="hint">Щелчок по строке таблицы — только эта компания</span>
+  </div>
+  <main class="wrap">
+    <section class="kpis" id="kpis"></section>
+    <section class="card">
+      <h2>Компании</h2>
+      <p class="cap">Кому выдан пароль и что он делал. Слайды 1–<span class="ns"></span> — время на каждом слайде, чем светлее, тем дольше.</p>
+      <div class="scroll"><table id="tbl"><thead><tr>
+        <th>Кому выдан</th><th>Код</th><th>Пароль</th><th>Последний визит</th>
+        <th class="r">Входов</th><th class="r">Сессий</th><th class="r">Время</th><th class="r">Слайдов</th>
+        <th>Слайды 1–<span class="ns"></span></th><th class="r">PDF</th><th class="r">PPTX</th>
+      </tr></thead><tbody></tbody></table></div>
+      <div class="legend" aria-label="Шкала времени на слайде">
+        <span><i style="background:var(--q0)"></i>не смотрели</span>
+        <span><i style="background:var(--q1)"></i>до 10 с</span>
+        <span><i style="background:var(--q2)"></i>10–30 с</span>
+        <span><i style="background:var(--q3)"></i>30–90 с</span>
+        <span><i style="background:var(--q4)"></i>больше 90 с</span>
+      </div>
+    </section>
+    <section class="charts">
+      <div class="card"><h2>Чаще всего смотрят</h2><p class="cap">Показов слайда: сколько раз его открывали дольше секунды</p><div class="rank" id="r1"></div></div>
+      <div class="card"><h2>Дольше всего смотрят</h2><p class="cap">Время на слайде всего и в среднем за показ</p><div class="rank" id="r2"></div></div>
+    </section>
+    <section class="card">
+      <h2>Действия</h2>
+      <p class="cap">Последние 100 событий, новые сверху</p>
+      <div class="scroll"><table id="feed"><thead><tr><th>Когда</th><th>Кто</th><th>Действие</th><th>Подробно</th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </main>
+  <div class="foot wrap" id="foot"></div>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+(function () {
+"use strict";
+var BASE = "/experience-cases-v3/", ASALT = "3LVCc/DvxKS0TNcT+00DPg==", ITER = 600000;
+var SK = "w1k-admin" + BASE, CAP = 300000, NB = " ";
+var te = new TextEncoder(), td = new TextDecoder();
+var $ = function (s) { return document.querySelector(s); };
+function b64d(s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+function b64e(u8) { var s = ""; for (var i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+
+var cfg = null, priv = null, byCode = new Map(), NS = 22;
+var seenC = new Set(), seenB = new Set(), since = "", EV = [], bad = 0, foreign = 0;
+var sel = "", period = "all", busy = false;
+
+// ---- ключи
+async function derive(pw) {
+  var k = await crypto.subtle.importKey("raw", te.encode(pw), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64d(ASALT), iterations: ITER }, k, 256));
+}
+async function openCfg(raw) {
+  var r = await fetch(BASE + "stats/c.bin", { cache: "no-store" });
+  if (!r.ok) throw new Error("c.bin: " + r.status);
+  var b = new Uint8Array(await r.arrayBuffer());
+  var key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, key, b.subarray(12))));
+}
+async function unseal(s) {
+  var b = b64d(s);
+  var pub = await crypto.subtle.importKey("raw", b.subarray(0, 65), { name: "ECDH", namedCurve: "P-256" }, false, []);
+  var bits = await crypto.subtle.deriveBits({ name: "ECDH", public: pub }, priv, 256);
+  var k = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", bits), "AES-GCM", false, ["decrypt"]);
+  return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(65, 77) }, k, b.subarray(77))));
+}
+
+// ---- чтение событий из комментариев задачи GitHub
+async function pull() {
+  var from = since, top = since;
+  for (var page = 1; ; page++) {
+    var url = "https://api.github.com/repos/" + cfg.repo + "/issues/" + cfg.issue + "/comments?per_page=100&page=" + page +
+              (from ? "&since=" + encodeURIComponent(from) : "");
+    var r = await fetch(url, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+                               headers: { "Authorization": "Bearer " + cfg.token, "Accept": "application/vnd.github+json" } });
+    if (!r.ok) {
+      if (r.status === 401) throw new Error("GitHub отклонил токен (401): он истёк или отозван");
+      if (r.status === 403 || r.status === 429) throw new Error("GitHub ограничил запросы (" + r.status + "), повторите позже");
+      throw new Error("GitHub ответил " + r.status);
+    }
+    var list = await r.json();
+    await Promise.all(list.map(function (c) {
+      if (seenC.has(c.id)) return null;
+      seenC.add(c.id);
+      if (c.updated_at > top) top = c.updated_at;
+      return take(c);
+    }));
+    if (list.length < 100) break;
+  }
+  since = top;
+}
+async function take(c) {
+  var s = String(c.body || "");
+  if (s.indexOf("w1k:") !== 0) { bad++; return; }
+  var p;
+  try { p = await unseal(s.slice(4)); } catch (e) { bad++; return; }
+  if (!p || p.v !== 1 || !Array.isArray(p.e)) { bad++; return; }
+  var who = byCode.get(p.c);
+  if (!who || who.tid !== p.t) { foreign++; return; }
+  if (seenB.has(p.b)) return;
+  seenB.add(p.b);
+  p.e.forEach(function (e) { add(p.c, e); });
+}
+function add(c, e) {
+  if (!Array.isArray(e) || typeof e[1] !== "number") return;
+  var k = e[0], ts = e[1];
+  if (k === "in" || k === "pdf" || k === "pptx") EV.push({ c: c, k: k, ts: ts });
+  else if (k === "open") EV.push({ c: c, k: k, ts: ts, sid: String(e[2]), m: e[3] || {} });
+  else if (k === "sv") {
+    var n = +e[3], ms = +e[4];
+    if (!(n >= 1 && n <= NS) || !(ms >= 0 && ms <= CAP)) return;
+    EV.push({ c: c, k: k, ts: ts, sid: String(e[2]), n: n, ms: ms, f: e[5] ? 1 : 0 });
+  }
+}
+
+// ---- подсчёт
+function cutoff() {
+  if (period === "all") return 0;
+  if (period === "1") { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  return Date.now() - (+period) * 864e5;
+}
+function compute() {
+  var cut = cutoff();
+  var evs = EV.filter(function (x) { return x.ts >= cut; }).sort(function (a, b) { return a.ts - b.ts; });
+  var per = new Map();
+  cfg.codes.forEach(function (c) {
+    per.set(c.code, { c: c, last: 0, ins: 0, sids: new Set(), ms: 0, seen: new Set(), max: 0,
+                      cells: new Array(NS).fill(0), pdf: 0, pptx: 0 });
+  });
+  var sl = []; for (var i = 1; i <= NS; i++) sl.push({ n: i, views: 0, ms: 0 });
+  var K = { active: new Set(), sids: new Set(), ms: 0, views: 0, pdf: 0, pptx: 0, ins: 0 };
+  var feed = [], shows = new Map();
+  evs.forEach(function (x) {
+    var s = per.get(x.c);
+    if (!s) return;
+    if (x.ts > s.last) s.last = x.ts;
+    var on = !sel || x.c === sel;
+    if (on) K.active.add(x.c);
+    if (x.k === "in") {
+      s.ins++; if (on) { K.ins++; feed.push({ ts: x.ts, c: x.c, a: "Вход по паролю", d: "" }); }
+    } else if (x.k === "open") {
+      s.sids.add(x.sid);
+      if (on) { K.sids.add(x.c + "|" + x.sid); feed.push({ ts: x.ts, c: x.c, a: x.m.p === "slide" ? "Открыл слайд по ссылке" : "Открыл показ", d: device(x.m) }); }
+    } else if (x.k === "pdf") {
+      s.pdf++; if (on) { K.pdf++; feed.push({ ts: x.ts, c: x.c, a: "Открыл PDF", d: "" }); }
+    } else if (x.k === "pptx") {
+      s.pptx++; if (on) { K.pptx++; feed.push({ ts: x.ts, c: x.c, a: "Скачал PPTX", d: "" }); }
+    } else if (x.k === "sv") {
+      s.ms += x.ms; s.cells[x.n - 1] += x.ms;
+      if (x.f) { s.seen.add(x.n); if (x.n > s.max) s.max = x.n; }
+      if (!on) return;
+      K.ms += x.ms; sl[x.n - 1].ms += x.ms;
+      var key = x.c + "|" + x.sid;
+      if (x.f) {
+        K.views++; sl[x.n - 1].views++;
+        var it = { ts: x.ts, c: x.c, a: "Смотрел слайд " + pad(x.n), d: title(x.n), ms: x.ms, n: x.n };
+        feed.push(it); shows.set(key, it);
+      } else {
+        var prev = shows.get(key);
+        if (prev && prev.n === x.n) prev.ms += x.ms;
+      }
+    }
+  });
+  return { per: per, sl: sl, K: K, feed: feed };
+}
+
+// ---- вывод
+function pad(n) { return (n < 10 ? "0" : "") + n; }
+function title(n) { var s = cfg.slides[n - 1]; return s ? s.t : ""; }
+function dur(ms) {
+  var s = Math.round(ms / 1000);
+  if (s < 60) return s + NB + "с";
+  var m = Math.floor(s / 60);
+  if (m < 60) return m + NB + "мин" + (s % 60 ? " " + (s % 60) + NB + "с" : "");
+  return Math.floor(m / 60) + NB + "ч " + (m % 60) + NB + "мин";
+}
+function when(ts) {
+  var d = new Date(ts), now = new Date();
+  var s = pad(d.getDate()) + "." + pad(d.getMonth() + 1) + (d.getFullYear() !== now.getFullYear() ? "." + String(d.getFullYear()).slice(2) : "");
+  return s + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+function device(m) {
+  var p = [m.m ? "телефон или планшет" : "компьютер"];
+  if (m.w && m.h) p.push(m.w + "×" + m.h);
+  if (m.l) p.push(m.l);
+  if (m.z) p.push(m.z);
+  return p.join(", ");
+}
+function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, NB); }
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
+  return e;
+}
+function step(ms) { return !ms ? "" : ms < 10000 ? "a" : ms < 30000 ? "b" : ms < 90000 ? "c" : "d"; }
+
+function render() {
+  if (!cfg) return;
+  var R = compute();
+  // KPI
+  var total = cfg.codes.filter(function (c) { return !c.off; }).length;
+  var kp = $("#kpis"); kp.textContent = "";
+  var sess = R.K.sids.size;
+  [["Компаний с просмотрами", sel ? (R.K.active.size ? "да" : "нет") : String(R.K.active.size),
+    sel ? "" : " из " + total, sel ? who(sel) : "действующих паролей: " + total],
+   ["Сессий", num(sess), "", "входов по паролю: " + num(R.K.ins)],
+   ["Время просмотра", R.K.ms ? dur(R.K.ms) : "0", "", sess ? "в среднем " + dur(R.K.ms / sess) + " за сессию" : "—"],
+   ["Открытий PDF", num(R.K.pdf), "", "файл с кодом пароля"],
+   ["Скачиваний PPTX", num(R.K.pptx), "", "файл с кодом пароля"]].forEach(function (k) {
+    var c = el("div", "card kpi");
+    c.appendChild(el("div", "l", k[0]));
+    var v = el("div", "v num", k[1]);
+    if (k[2]) v.appendChild(el("small", null, k[2]));
+    c.appendChild(v);
+    c.appendChild(el("div", "h", k[3]));
+    kp.appendChild(c);
+  });
+  // таблица
+  var tb = $("#tbl tbody"); tb.textContent = "";
+  var rows = Array.from(R.per.values()).sort(function (a, b) {
+    return (b.last - a.last) || (a.c.off ? 1 : 0) - (b.c.off ? 1 : 0) || String(a.c.who).localeCompare(String(b.c.who), "ru");
+  });
+  rows.forEach(function (s) {
+    var tr = el("tr", (s.c.code === sel ? "on" : "") + (s.last ? "" : " idle"));
+    tr.dataset.code = s.c.code;
+    var t1 = el("td", null, s.c.who);
+    if (s.c.off) t1.appendChild(el("span", "off", "отключён"));
+    tr.appendChild(t1);
+    tr.appendChild(el("td", "mono", s.c.code));
+    var tp = el("td"), b = el("button", "pw", "показать");
+    b.type = "button"; b.dataset.pw = s.c.pw;
+    tp.appendChild(b); tr.appendChild(tp);
+    tr.appendChild(el("td", "num", s.last ? when(s.last) : "—"));
+    tr.appendChild(el("td", "r num", num(s.ins)));
+    tr.appendChild(el("td", "r num", num(s.sids.size)));
+    tr.appendChild(el("td", "r num", s.ms ? dur(s.ms) : "—"));
+    var dp = el("td", "r num", s.seen.size + " из " + NS);
+    if (s.max) dp.dataset.tip = "Открыл " + s.seen.size + " слайдов из " + NS + ", дальше всех — слайд " + pad(s.max);
+    tr.appendChild(dp);
+    var ts = el("td"), st = el("div", "strip");
+    st.style.setProperty("--n", NS);
+    s.cells.forEach(function (ms, i) {
+      var c = el("i", step(ms));
+      c.dataset.tip = pad(i + 1) + " · " + title(i + 1) + NB + "— " + (ms ? dur(ms) : "не смотрели");
+      st.appendChild(c);
+    });
+    ts.appendChild(st); tr.appendChild(ts);
+    tr.appendChild(el("td", "r num", num(s.pdf)));
+    tr.appendChild(el("td", "r num", num(s.pptx)));
+    tb.appendChild(tr);
+  });
+  // рейтинги
+  rank($("#r1"), R.sl.slice().sort(function (a, b) { return b.views - a.views || a.n - b.n; }), "views", function (x) {
+    return [num(x.views), ""];
+  }, function (x) { return pad(x.n) + " · " + title(x.n) + NB + "— показов: " + x.views + (x.views ? ", в среднем " + dur(x.ms / x.views) : ""); });
+  rank($("#r2"), R.sl.slice().sort(function (a, b) { return b.ms - a.ms || a.n - b.n; }), "ms", function (x) {
+    return [x.ms ? dur(x.ms) : "0", x.views ? " · " + dur(x.ms / x.views) : ""];
+  }, function (x) { return pad(x.n) + " · " + title(x.n) + NB + "— всего " + dur(x.ms) + (x.views ? ", показов " + x.views + ", в среднем " + dur(x.ms / x.views) : ""); });
+  // лента
+  var fb = $("#feed tbody"); fb.textContent = "";
+  var fd = R.feed.slice(-100).reverse();
+  if (!fd.length) {
+    var tr0 = el("tr"), td0 = el("td", "empty", "Событий за этот период нет");
+    td0.colSpan = 4; tr0.appendChild(td0); fb.appendChild(tr0);
+  }
+  fd.forEach(function (f) {
+    var tr = el("tr");
+    tr.appendChild(el("td", "num", when(f.ts)));
+    tr.appendChild(el("td", null, who(f.c)));
+    tr.appendChild(el("td", null, f.a + (f.ms ? NB + "— " + dur(f.ms) : "")));
+    tr.appendChild(el("td", "d", f.d));
+    fb.appendChild(tr);
+  });
+  // фильтр
+  $("#chip").hidden = !sel; $("#hint").hidden = !!sel;
+  if (sel) $("#chipt").textContent = "Компания: " + who(sel) + " · " + sel;
+}
+function who(code) { var c = byCode.get(code); return c ? c.who : code; }
+function rank(box, list, key, val, tip) {
+  box.textContent = "";
+  var max = Math.max.apply(null, list.map(function (x) { return x[key]; }));
+  if (!max) { box.appendChild(el("div", "empty", "Просмотров за этот период нет")); return; }
+  list.forEach(function (x) {
+    var h = el("div", "hov");
+    h.dataset.tip = tip(x);
+    var lab = el("div", "lab"), b = el("b", "num", pad(x.n));
+    lab.appendChild(b); lab.appendChild(document.createTextNode(title(x.n)));
+    var trk = el("div", "trk"), bar = el("i", x[key] ? "" : "z");
+    bar.style.width = (x[key] / max * 100).toFixed(1) + "%";
+    trk.appendChild(bar);
+    var v = val(x), vv = el("div", "val num", v[0]);
+    if (v[1]) vv.appendChild(el("span", null, v[1]));
+    h.appendChild(lab); h.appendChild(trk); h.appendChild(vv);
+    box.appendChild(h);
+  });
+}
+
+// ---- управление
+function status(t, isBad) { var s = $("#st"); s.textContent = t; s.className = "st" + (isBad ? " bad" : ""); }
+async function refresh() {
+  if (busy) return;
+  busy = true; $("#upd").disabled = true;
+  status("Читаю события…");
+  try {
+    await pull();
+    status("Обновлено " + when(Date.now()).split(" ")[1]);
+  } catch (e) {
+    status(e.message || String(e), true);
+  }
+  busy = false; $("#upd").disabled = false;
+  $("#foot").textContent = "Пакетов событий: " + num(seenB.size) + (bad ? " · не прочитано: " + bad : "") +
+    (foreign ? " · с чужим кодом: " + foreign : "") + " · данные собраны " + (cfg.made || "");
+  render();
+}
+async function start(raw) {
+  cfg = await openCfg(raw);
+  priv = await crypto.subtle.importKey("jwk", cfg.priv, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  byCode = new Map(cfg.codes.map(function (c) { return [c.code, c]; }));
+  NS = cfg.slides.length || 22;
+  document.querySelectorAll(".ns").forEach(function (e) { e.textContent = NS; });
+  $("#deck").textContent = "колода " + String(cfg.base || BASE).replace(/\//g, "");
+  $("#gate").hidden = true; $("#app").hidden = false;
+  render();
+  refresh();
+}
+$("#f").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var pw = $("#pw").value.trim();
+  if (!pw) return;
+  $("#go").disabled = true; $("#err").textContent = "Проверяю…";
+  try {
+    var raw = await derive(pw);
+    await start(raw);
+    try { sessionStorage.setItem(SK, b64e(raw)); } catch (e) {}
+    $("#err").textContent = "";
+  } catch (e) {
+    $("#err").textContent = /c\.bin/.test(String(e && e.message)) ? "Нет файла статистики: " + e.message : "Пароль не подошёл";
+  }
+  $("#go").disabled = false;
+});
+$("#upd").addEventListener("click", refresh);
+$("#out").addEventListener("click", function () { try { sessionStorage.removeItem(SK); } catch (e) {} location.reload(); });
+$("#per").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-p]");
+  if (!b) return;
+  period = b.dataset.p;
+  this.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+  render();
+});
+$("#tbl tbody").addEventListener("click", function (e) {
+  var pb = e.target.closest(".pw");
+  if (pb) {
+    var open = pb.classList.toggle("open");
+    pb.textContent = open ? pb.dataset.pw : "показать";
+    pb.classList.toggle("mono", open);
+    return;
+  }
+  var tr = e.target.closest("tr[data-code]");
+  if (!tr) return;
+  sel = sel === tr.dataset.code ? "" : tr.dataset.code;
+  render();
+});
+$("#chipx").addEventListener("click", function () { sel = ""; render(); });
+document.addEventListener("keydown", function (e) { if (e.key === "Escape" && sel) { sel = ""; render(); } });
+// подсказка
+var tip = $("#tip");
+document.addEventListener("pointermove", function (e) {
+  var t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip; tip.hidden = false;
+  var x = e.clientX + 14, y = e.clientY + 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+});
+document.addEventListener("pointerleave", function () { tip.hidden = true; });
+setInterval(function () { if (cfg && document.visibilityState === "visible") refresh(); }, 120000);
+// сохранённый ключ этой вкладки
+(async function () {
+  var s = null;
+  try { s = sessionStorage.getItem(SK); } catch (e) {}
+  if (!s) return;
+  try { await start(b64d(s)); } catch (e) { try { sessionStorage.removeItem(SK); } catch (x) {} $("#gate").hidden = false; $("#app").hidden = true; }
+})();
+})();
+</script>
+</body>
+</html>

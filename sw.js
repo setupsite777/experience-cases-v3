@@ -1,16 +1,29 @@
-// W927: сервис-воркер сайта под паролем. Ключ кладёт страница пароля в IndexedDB на сутки;
-// запросы внутри /experience-cases-v3/ (кроме sw.js, d/ и страниц пароля) берутся из зашифрованного d/<id>.bin.
+// W1000: сервис-воркер сайта под паролями по компаниям (на основе W927/W999).
+// Ключ кладёт страница пароля в IndexedDB на сутки: общий ключ содержимого, номер общего индекса, код и секрет
+// пароля. Запросы внутри /experience-cases-v3/ (кроме sw.js, d/, stats/ и страниц пароля) берутся из зашифрованного d/<id>.bin.
+//   кадры slides/NN.html — со скриптом метки (код пароля у номера страницы) и счётчиком; плеер — со счётчиком;
+//   files/<имя>.pdf и .pptx — перенаправление на <имя>-<КОД>.<ext>: файл собирается из шаблона, код вписывается
+//   в те же байты (у PPTX пересчитывается CRC-32 частей), открытие PDF и скачивание PPTX — событие;
+//   события страниц копятся в очереди (Cache API) и уходят комментарием к задаче закрытого репозитория,
+//   зашифрованные открытым ключом дашборда (ECDH P-256 + AES-GCM): прочитать их можно только в дашборде.
 // Нет ключа или ключ не подходит — запрос уходит на сервер, а там на любой адрес отвечает страница пароля.
 const BASE = "/experience-cases-v3/", DB = "lock-experience-cases-v3-";
+const LABEL = "(function(){var C=\"__CODE__\";function f(){if(document.querySelector(\".w1k\"))return;var s=document.querySelector(\".slide\");if(!s)return;var st=document.createElement(\"style\");st.textContent=\".w1k{font-size:15px;line-height:1;opacity:.45;margin-right:14px;letter-spacing:.06em;font-weight:400;pointer-events:none;-webkit-user-select:none;user-select:none}.w1k-solo .w1k{margin-right:0}\";document.head.appendChild(st);var p=s.querySelector(\".pageno\");if(!p){p=document.createElement(\"div\");p.className=\"pageno w1k-solo\";s.appendChild(p)}var e=document.createElement(\"span\");e.className=\"w1k\";e.textContent=C;p.insertBefore(e,p.firstChild)}if(document.readyState===\"loading\")document.addEventListener(\"DOMContentLoaded\",f);else f()})();\n", TRACK = "(function(){\r\n// W1000: счётчик просмотра. Ставит его сервис-воркер в плеер (index.html) и в кадры slides/NN.html; внутри рамки\r\n// плеера не считает — считает сам плеер. Время копится, только пока вкладка видна; один показ слайда — не больше\r\n// 300 с (вкладка, забытая открытой, больше не набирает), показ\r\n// короче 0,8 с (листание) не считается. События уходят сервис-воркеру, он шифрует их и отправляет.\r\nif (window.top !== window) return;\r\nvar sw = navigator.serviceWorker && navigator.serviceWorker.controller;\r\nif (!sw) return;\r\nvar CAP = 300000, MIN = 800;\r\nvar sid = Math.random().toString(36).slice(2, 10);\r\nvar direct = /\\/slides\\/(\\d\\d)\\.html$/.exec(location.pathname);\r\nfunction slide() {\r\n  if (direct) return +direct[1];\r\n  var m = /^#s?(\\d+)/.exec(location.hash);\r\n  return m ? +m[1] : 1;\r\n}\r\nvar q = [];\r\nfunction post(flush) {\r\n  if (!q.length && !flush) return;\r\n  try { sw.postMessage({ w1k: q, flush: !!flush }); } catch (e) {}\r\n  q = [];\r\n}\r\nvar mq = window.matchMedia ? matchMedia(\"(pointer:coarse)\").matches : false;\r\nvar tz = \"\";\r\ntry { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || \"\"; } catch (e) {}\r\nq.push([\"open\", Date.now(), sid, { m: mq ? 1 : 0, w: screen.width, h: screen.height, l: navigator.language || \"\", z: tz, p: direct ? \"slide\" : \"deck\" }]);\r\n// показ слайда: acc — сколько видимого времени уже набрано (не больше CAP); fresh — показ ещё не отправлен\r\nvar cur = slide(), fresh = 1, acc = 0, t0 = document.visibilityState === \"visible\" ? performance.now() : 0;\r\nfunction close() {\r\n  if (!t0) return;\r\n  var ms = Math.round(performance.now() - t0);\r\n  t0 = 0;\r\n  var add = Math.max(0, Math.min(ms, CAP - acc));\r\n  acc += add;\r\n  if (fresh && acc < MIN) return;\r\n  if (!fresh && !add) return;\r\n  q.push([\"sv\", Date.now(), sid, cur, fresh ? acc : add, fresh]);\r\n  fresh = 0;\r\n}\r\nfunction check() {\r\n  var s = slide();\r\n  if (s === cur) return;\r\n  close();\r\n  cur = s; fresh = 1; acc = 0;\r\n  if (document.visibilityState === \"visible\") t0 = performance.now();\r\n  post(false);\r\n}\r\ndocument.addEventListener(\"visibilitychange\", function () {\r\n  if (document.visibilityState === \"hidden\") { close(); post(true); }\r\n  else if (!t0) t0 = performance.now();\r\n});\r\naddEventListener(\"pagehide\", function () { close(); post(true); });\r\naddEventListener(\"hashchange\", check);\r\ntry {\r\n  var rs = history.replaceState;\r\n  history.replaceState = function () { var r = rs.apply(this, arguments); setTimeout(check, 0); return r; };\r\n} catch (e) {}\r\nsetInterval(check, 1000);\r\n// раз в 30 с — текущий показ закрывается и открывается заново: долгий показ одного слайда не теряется при обрыве\r\nsetInterval(function () {\r\n  if (!t0 || performance.now() - t0 < 30000) { post(false); return; }\r\n  close(); t0 = performance.now(); post(false);\r\n}, 30000);\r\npost(false);\r\n})();\r\n";
 const OWN = new Set([BASE + "sw.js", BASE + "404.html"]);
-let key = null, exp = 0, man = null;
+const Q_URL = BASE + "__w1k_queue";
+const td = new TextDecoder(), te = new TextEncoder();
+let st = null, index = null, stamped = {};
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("message", (e) => {
-  if (e.data !== "reset") return;
-  key = null; man = null;
-  if (e.ports[0]) e.ports[0].postMessage("ok");
+  const d = e.data;
+  if (d === "reset") {
+    st = null; index = null; stamped = {};
+    if (e.ports[0]) e.ports[0].postMessage("ok");
+    return;
+  }
+  if (d && Array.isArray(d.w1k)) e.waitUntil(onEvents(d.w1k, !!d.flush));
 });
 
 function idbGet() {
@@ -27,13 +40,13 @@ function idbGet() {
 }
 
 async function getKey() {
-  if (key && Date.now() < exp) return key;
-  key = null; man = null;
+  if (st && Date.now() < st.exp) return st;
+  st = null; index = null; stamped = {};
   const v = await idbGet();
-  if (!v || !v.k || Date.now() > v.exp) return null;
-  key = await crypto.subtle.importKey("raw", v.k, "AES-GCM", false, ["decrypt"]);
-  exp = v.exp;
-  return key;
+  if (!v || !v.ck || !v.code || Date.now() > v.exp) return null;
+  st = { key: await crypto.subtle.importKey("raw", v.ck, "AES-GCM", false, ["decrypt"]), idx: v.idx, code: v.code,
+         tid: v.tid, exp: v.exp };
+  return st;
 }
 
 async function dec(buf, k) {
@@ -41,33 +54,212 @@ async function dec(buf, k) {
   return crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, k, b.subarray(12));
 }
 
-async function getMan(k) {
-  if (man) return man;
-  const r = await fetch(BASE + "d/m.bin", { cache: "no-cache" });
-  man = JSON.parse(new TextDecoder().decode(await dec(await r.arrayBuffer(), k)));
-  return man;
+async function getIndex(s) {
+  if (index) return index;
+  const r = await fetch(BASE + "d/" + s.idx + ".bin", { cache: "no-cache" });
+  if (!r.ok) throw new Error("index " + r.status);
+  index = JSON.parse(td.decode(await dec(await r.arrayBuffer(), s.key)));
+  await saveQ(index.track);
+  return index;
 }
+
+const text = (s, code) => new Response(s, { status: code, headers: { "content-type": "text/plain; charset=utf-8" } });
 
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (u.origin !== location.origin || e.request.method !== "GET") return;
-  if (!u.pathname.startsWith(BASE) || OWN.has(u.pathname) || u.pathname.startsWith(BASE + "d/")) return;
-  e.respondWith(serve(e.request, u));
+  if (!u.pathname.startsWith(BASE) || OWN.has(u.pathname) || u.pathname.startsWith(BASE + "d/")
+      || u.pathname.startsWith(BASE + "stats/")) return;
+  e.respondWith(serve(e.request, u, e));
 });
 
-async function serve(req, u) {
-  const k = await getKey();
-  if (!k) return fetch(req);
-  let m;
-  try { m = await getMan(k); } catch (err) { key = null; man = null; return fetch(req); }
+async function serve(req, u, ev) {
+  const s = await getKey();
+  if (!s) return fetch(req);
+  let ix;
+  try { ix = await getIndex(s); } catch (err) { st = null; index = null; return fetch(req); }
+  ev.waitUntil(flushSoon(false));
   let rel = decodeURIComponent(u.pathname.slice(BASE.length));
   if (rel === "" || rel.endsWith("/")) rel += "index.html";
-  const f = m.files[rel];
-  if (!f) return new Response("Не найдено", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const fm = new RegExp("^files/" + ix.name.replace(/[.-]/g, "\\$&") + "(?:-([0-9A-Z]{6}))?\\.(pdf|pptx)$").exec(rel);
+  if (fm) return file(fm, s, ix, ev);
+  const f = ix.files[rel];
+  if (!f) return text("Не найдено", 404);
   const r = await fetch(BASE + "d/" + f[0] + ".bin");
-  if (!r.ok) return new Response("Не загрузилось, обновите страницу", { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } });
-  const body = await dec(await r.arrayBuffer(), k);
+  if (!r.ok) return text("Не загрузилось, обновите страницу", 502);
+  let body = await dec(await r.arrayBuffer(), s.key);
+  if (rel === "index.html" || /^slides\/\d\d\.html$/.test(rel)) body = inject(body, rel, s.code);
   const h = { "content-type": f[1], "cache-control": "no-store" };
   if (f[3]) h["content-disposition"] = f[3];
   return new Response(body, { status: 200, headers: h });
+}
+
+function inject(buf, rel, code) {
+  let t = td.decode(buf);
+  const add = (rel === "index.html" ? "" : "<script>" + LABEL.replace("__CODE__", code) + "</script>")
+    + "<script>" + TRACK + "</script>";
+  const i = t.lastIndexOf("</body>");
+  t = i >= 0 ? t.slice(0, i) + add + t.slice(i) : t + add;
+  return te.encode(t);
+}
+
+// ---- PDF и PPTX с кодом пароля
+
+const put = (b, at, s) => { for (let i = 0; i < s.length; i++) b[at + i] = s.charCodeAt(i); };
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(b) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function stampPdf(b, t, code) {
+  const w = [...code].reduce((a, c) => a + t.helv[c], 0) * t.size / 1000 + t.tc * code.length;
+  for (const s of t.stamps) {
+    put(b, s.x, (s.right - w).toFixed(2).padStart(7, "0"));
+    put(b, s.c, code);
+  }
+  for (const o of t.kw) put(b, o, code);
+  return b;
+}
+
+function stampPptx(b, t, code) {
+  for (const o of t.code) put(b, o, code);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (const c of t.crc) {
+    const v = crc32(b.subarray(c.s, c.s + c.n));
+    for (const a of c.at) dv.setUint32(a, v, true);
+  }
+  return b;
+}
+
+async function file(m, s, ix, ev) {
+  const ext = m[2], want = ix.name + "-" + s.code + "." + ext;
+  if (m[1] !== s.code) return Response.redirect(BASE + "files/" + want, 302);
+  let body = stamped[ext];
+  if (!body) {
+    const t = ix.tpl[ext];
+    const r = await fetch(BASE + "d/" + t.id + ".bin");
+    if (!r.ok) return text("Не загрузилось, обновите страницу", 502);
+    const b = new Uint8Array(await dec(await r.arrayBuffer(), s.key));
+    body = ext === "pdf" ? stampPdf(b, t, s.code) : stampPptx(b, t, s.code);
+    stamped[ext] = body;
+  }
+  ev.waitUntil(onEvents([[ext, Date.now()]], false));
+  const h = { "content-type": ext === "pdf" ? "application/pdf"
+              : "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+              "cache-control": "no-store",
+              "content-disposition": (ext === "pdf" ? "inline" : "attachment") + '; filename="' + want + '"' };
+  return new Response(body.slice(0), { status: 200, headers: h });
+}
+
+// ---- события: очередь, шифр, отправка
+
+let queue = null, track = null, lastFlush = 0, flushing = null;
+const lastFile = {};
+
+async function loadQ() {
+  if (queue) return queue;
+  try {
+    const r = await (await caches.open("w1k")).match(Q_URL);
+    const v = r ? await r.json() : {};
+    queue = Array.isArray(v.q) ? v.q : [];
+    track = track || v.track || null;
+  } catch (e) { queue = []; }
+  return queue;
+}
+async function saveQ(tr) {
+  if (tr) track = tr;
+  await loadQ();
+  try {
+    await (await caches.open("w1k")).put(Q_URL, new Response(JSON.stringify({ q: queue, track })));
+  } catch (e) {}
+}
+
+async function onEvents(list, flush) {
+  const s = await getKey();
+  if (!s) return;
+  try { await getIndex(s); } catch (e) { return; }
+  const q = await loadQ();
+  for (const e of list) {
+    if (!Array.isArray(e) || typeof e[0] !== "string") continue;
+    if (e[0] === "pdf" || e[0] === "pptx") {
+      if (Date.now() - (lastFile[e[0]] || 0) < 10000) continue;
+      lastFile[e[0]] = Date.now();
+    }
+    q.push({ c: s.code, t: s.tid, e });
+  }
+  if (q.length > 3000) q.splice(0, q.length - 3000);
+  await saveQ();
+  await flushSoon(flush);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function flushSoon(force) {
+  const q = await loadQ();
+  if (!q.length) return;
+  const now = Date.now();
+  if (!force && now - lastFlush < 60000) return;     // обычные события — пакетом раз в минуту, уход со страницы — сразу
+  const wait = Math.max(0, lastFlush + 15000 - now);   // не чаще раза в 15 с: лимит GitHub на запись общий
+  if (wait) await sleep(wait);
+  if (flushing) return flushing;
+  flushing = doFlush().finally(() => { flushing = null; });
+  return flushing;
+}
+
+function b64(u8) {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function seal(pubJwk, str) {
+  const pub = await crypto.subtle.importKey("jwk", pubJwk, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "ECDH", public: pub }, eph.privateKey, 256);
+  const k = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", bits), "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, te.encode(str)));
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const out = new Uint8Array(raw.length + 12 + ct.length);
+  out.set(raw, 0); out.set(iv, raw.length); out.set(ct, raw.length + 12);
+  return b64(out);
+}
+
+async function doFlush() {
+  const q = await loadQ();
+  if (!q.length || !track) return;
+  lastFlush = Date.now();
+  const take = q.slice(0, 400), groups = new Map(), sent = new Set();
+  for (const it of take) {
+    const k = it.c + "|" + it.t;
+    if (!groups.has(k)) groups.set(k, { c: it.c, t: it.t, items: [] });
+    groups.get(k).items.push(it);
+  }
+  for (const g of groups.values()) {
+    // номер пакета — от содержимого: ответ GitHub потерялся, пакет ушёл повторно — дашборд посчитает его один раз
+    const e = g.items.map((x) => x.e);
+    const b = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(g.c + JSON.stringify(e))))).slice(0, 16);
+    const body = "w1k:" + await seal(track.pub, JSON.stringify({ v: 1, c: g.c, t: g.t, b, e }));
+    let r = null;
+    try {
+      r = await fetch("https://api.github.com/repos/" + track.repo + "/issues/" + track.issue + "/comments", {
+        method: "POST", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
+        headers: { "Authorization": "Bearer " + track.token, "Accept": "application/vnd.github+json",
+                   "Content-Type": "application/json" },
+        body: JSON.stringify({ body }),
+      });
+    } catch (e) { r = null; }
+    if (!r || !r.ok) break;          // сеть или лимит: очередь остаётся, повтор при следующем событии
+    for (const it of g.items) sent.add(it);
+  }
+  if (sent.size) {
+    queue = q.filter((it) => !sent.has(it));
+    await saveQ();
+  }
 }
