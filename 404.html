@@ -66,6 +66,7 @@ if (!OK) {
   (async () => {
     try {
       const reg = await navigator.serviceWorker.getRegistration(BASE);
+      if (reg) reg.update().catch(() => {});   // W1005: страница пароля проверяет новую версию сервис-воркера
       const v = await idb("get");
       if (reg && reg.active && v && v.ck && v.exp > Date.now() && !navigator.serviceWorker.controller && !sessionStorage.getItem("lockTry")) {
         sessionStorage.setItem("lockTry", "1");

@@ -8,6 +8,11 @@
 //   события страниц копятся в очереди (Cache API) и уходят комментарием к задаче закрытого репозитория,
 //   зашифрованные открытым ключом дашборда (ECDH P-256 + AES-GCM): прочитать их можно только в дашборде.
 // Нет ключа или ключ не подходит — запрос уходит на сервер, а там на любой адрес отвечает страница пароля.
+// W1005: выход к паролю обновляет показ. Файлы d/<id>.bin лежат под постоянными именами, Pages отдаёт их
+//   с max-age=600, и браузер держит прежнюю версию в своём кэше. Выход стирает ключ, ставит в IndexedDB метку
+//   fresh и проверяет новую версию сервис-воркера; после входа файлы d/ берутся с cache: "no-cache" (браузер
+//   сверяет их с сервером) — до конца суток этого входа. Cache Storage не трогается: адрес github.io общий
+//   у всех сайтов владельца, а у этого сайта там только очередь событий w1k.
 const BASE = "/experience-cases-v3/", DB = "lock-experience-cases-v3-";
 const LABEL = "(function(){var C=\"__CODE__\";function f(){if(document.querySelector(\".w1k\"))return;var s=document.querySelector(\".slide\");if(!s)return;var st=document.createElement(\"style\");st.textContent=\".w1k{font-size:15px;line-height:1;opacity:.45;margin-right:14px;letter-spacing:.06em;font-weight:400;pointer-events:none;-webkit-user-select:none;user-select:none}.w1k-solo .w1k{margin-right:0}\";document.head.appendChild(st);var p=s.querySelector(\".pageno\");if(!p){p=document.createElement(\"div\");p.className=\"pageno w1k-solo\";s.appendChild(p)}var e=document.createElement(\"span\");e.className=\"w1k\";e.textContent=C;p.insertBefore(e,p.firstChild)}if(document.readyState===\"loading\")document.addEventListener(\"DOMContentLoaded\",f);else f()})();\n", TRACK = "(function(){\r\n// W1000: счётчик просмотра. Ставит его сервис-воркер в плеер (index.html) и в кадры slides/NN.html; внутри рамки\r\n// плеера не считает — считает сам плеер. Время копится, только пока вкладка видна; один показ слайда — не больше\r\n// 300 с (вкладка, забытая открытой, больше не набирает), показ\r\n// короче 0,8 с (листание) во время не идёт: уходит событием «sk» — слайд открыт, для глубины (W1001).\r\n// События уходят сервис-воркеру, он шифрует их и отправляет.\r\nif (window.top !== window) return;\r\nvar sw = navigator.serviceWorker && navigator.serviceWorker.controller;\r\nif (!sw) return;\r\nvar CAP = 300000, MIN = 800;\r\nvar sid = Math.random().toString(36).slice(2, 10);\r\nvar direct = /\\/slides\\/(\\d\\d)\\.html$/.exec(location.pathname);\r\nfunction slide() {\r\n  if (direct) return +direct[1];\r\n  var m = /^#s?(\\d+)/.exec(location.hash);\r\n  return m ? +m[1] : 1;\r\n}\r\nvar q = [];\r\nfunction post(flush) {\r\n  if (!q.length && !flush) return;\r\n  try { sw.postMessage({ w1k: q, flush: !!flush }); } catch (e) {}\r\n  q = [];\r\n}\r\nvar mq = window.matchMedia ? matchMedia(\"(pointer:coarse)\").matches : false;\r\nvar tz = \"\";\r\ntry { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || \"\"; } catch (e) {}\r\nq.push([\"open\", Date.now(), sid, { m: mq ? 1 : 0, w: screen.width, h: screen.height, l: navigator.language || \"\", z: tz, p: direct ? \"slide\" : \"deck\" }]);\r\n// показ слайда: acc — сколько видимого времени уже набрано (не больше CAP); fresh — показ ещё не отправлен\r\n// skd — листание этого показа уже отправлено\r\nvar cur = slide(), fresh = 1, acc = 0, skd = 0, t0 = document.visibilityState === \"visible\" ? performance.now() : 0;\r\nfunction skim() {\r\n  if (fresh && !skd && acc > 0) { q.push([\"sk\", Date.now(), sid, cur]); skd = 1; }\r\n}\r\nfunction close() {\r\n  if (!t0) return;\r\n  var ms = Math.round(performance.now() - t0);\r\n  t0 = 0;\r\n  var add = Math.max(0, Math.min(ms, CAP - acc));\r\n  acc += add;\r\n  if (fresh && acc < MIN) return;\r\n  if (!fresh && !add) return;\r\n  q.push([\"sv\", Date.now(), sid, cur, fresh ? acc : add, fresh]);\r\n  fresh = 0;\r\n}\r\nfunction check() {\r\n  var s = slide();\r\n  if (s === cur) return;\r\n  close(); skim();\r\n  cur = s; fresh = 1; acc = 0; skd = 0;\r\n  if (document.visibilityState === \"visible\") t0 = performance.now();\r\n  post(false);\r\n}\r\ndocument.addEventListener(\"visibilitychange\", function () {\r\n  if (document.visibilityState === \"hidden\") { close(); skim(); post(true); }\r\n  else if (!t0) t0 = performance.now();\r\n});\r\naddEventListener(\"pagehide\", function () { close(); skim(); post(true); });\n// кнопка «Выйти» (W1002): показ закрывается и уходит до того, как сервис-воркер сотрёт ключ\naddEventListener(\"w1k-out\", function () { close(); skim(); post(true); });\r\naddEventListener(\"hashchange\", check);\r\ntry {\r\n  var rs = history.replaceState;\r\n  history.replaceState = function () { var r = rs.apply(this, arguments); setTimeout(check, 0); return r; };\r\n} catch (e) {}\r\nsetInterval(check, 1000);\r\n// раз в 30 с — текущий показ закрывается и открывается заново: долгий показ одного слайда не теряется при обрыве\r\nsetInterval(function () {\r\n  if (!t0 || performance.now() - t0 < 30000) { post(false); return; }\r\n  close(); t0 = performance.now(); post(false);\r\n}, 30000);\r\npost(false);\r\n})();\r\n", DL = "(function(){\n// W1001: кнопка «Скачать» в панели плеера — PDF открывается в браузере, PPTX скачивается. Ссылки ведут на файлы\n// с кодом пароля; файл собирает и считает сервис-воркер. Вставляет её сервис-воркер только в плеер (index.html),\n// C сервис-воркер заменяет объектом {code, name, pdf, pptx, base, db}: код пароля, имя файлов, размеры шаблонов\n// в байтах, адрес сайта и имя базы ключа.\n// W1002: кнопка «Выйти» в конце панели — счётчик досылает показ, сервис-воркер стирает ключ, открывается пароль.\nvar C = \"__CODE__\";\nif (window.top !== window || !C || !C.code) return;\nvar bar = document.getElementById(\"bar\"), after = document.getElementById(\"bGrid\");\nif (!bar || !after || document.getElementById(\"bDl\")) return;\nvar NB = \" \";\nfunction mb(n) { return n ? NB + \"·\" + NB + (n / 1048576).toFixed(1).replace(\".\", \",\") + NB + \"МБ\" : \"\"; }\nvar st = document.createElement(\"style\");\nst.textContent = \"#dlm{position:absolute;right:6px;bottom:calc(100% + 8px);z-index:11;min-width:248px;padding:6px;\"\n  + \"background:var(--panel,rgba(24,24,24,.94));border:1px solid var(--line,rgba(255,255,255,.14));border-radius:12px;\"\n  + \"-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}\"\n  + \"#dlm[hidden]{display:none}#dlm.down{bottom:auto;top:calc(100% + 8px)}\"\n  + \"#dlm a{display:flex;flex-direction:column;gap:3px;padding:9px 12px;border-radius:8px;color:var(--fg,#fff);text-decoration:none}\"\n  + \"#dlm a:hover,#dlm a:focus-visible{background:rgba(255,255,255,.08);outline:none}\"\n  + \"#dlm b{font-weight:600;font-size:15px;line-height:1.2}#dlm small{font-size:13px;line-height:1.2;color:var(--mut,#9a9a9a)}\"\n  // W1002: с кнопкой «Выйти» панель на телефоне шире на 49 px — кнопки и разделители уже, счётчик «1 / 22» не сжимается\n  + \"@media (max-width:640px){#bar .ib{min-width:34px;padding:0 7px}#bar .sep{margin:0 2px}}\";\ndocument.head.appendChild(st);\nvar b = document.createElement(\"button\");\nb.className = \"ib\"; b.id = \"bDl\"; b.type = \"button\"; b.title = \"Скачать PDF или PPTX\";\nb.setAttribute(\"aria-label\", \"Скачать файлы\");\nb.setAttribute(\"aria-haspopup\", \"menu\"); b.setAttribute(\"aria-expanded\", \"false\");\nb.innerHTML = '<svg viewBox=\"0 0 24 24\"><path d=\"M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14\"/></svg>';\nafter.insertAdjacentElement(\"afterend\", b);\nvar m = document.createElement(\"div\");\nm.id = \"dlm\"; m.setAttribute(\"role\", \"menu\"); m.setAttribute(\"aria-label\", \"Файлы колоды\"); m.hidden = true;\nfunction hide() { m.hidden = true; b.setAttribute(\"aria-expanded\", \"false\"); }\nfunction show() {\n  m.hidden = false; b.setAttribute(\"aria-expanded\", \"true\");\n  m.classList.toggle(\"down\", bar.getBoundingClientRect().top < m.offsetHeight + 16);\n  var a = m.querySelector(\"a\"); if (a) a.focus({ preventScroll: true });\n}\nfunction item(ext, what, len, save) {\n  var f = C.name + \"-\" + C.code + \".\" + ext, a = document.createElement(\"a\");\n  a.href = \"files/\" + f; a.setAttribute(\"role\", \"menuitem\");\n  if (save) a.setAttribute(\"download\", f); else { a.target = \"_blank\"; a.rel = \"noopener\"; }\n  var t = document.createElement(\"b\"), s = document.createElement(\"small\");\n  t.textContent = ext.toUpperCase(); s.textContent = what + mb(len);\n  a.appendChild(t); a.appendChild(s);\n  a.addEventListener(\"click\", function () { setTimeout(hide, 0); });\n  m.appendChild(a);\n}\nitem(\"pdf\", \"открыть в\" + NB + \"браузере\", C.pdf, 0);\nitem(\"pptx\", \"скачать для PowerPoint\", C.pptx, 1);\nbar.appendChild(m);\nb.addEventListener(\"click\", function () { if (m.hidden) show(); else hide(); });\nvar last = document.getElementById(\"bHelp\") || b, sep = document.createElement(\"span\");\nsep.className = \"sep\";\nvar x = document.createElement(\"button\");\nx.className = \"ib\"; x.id = \"bOut\"; x.type = \"button\"; x.title = \"Выйти\" + NB + \"— снова ввести пароль\";\nx.setAttribute(\"aria-label\", \"Выйти\");\nx.innerHTML = '<svg viewBox=\"0 0 24 24\"><path d=\"M10 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H10M14.5 8l4 4-4 4M18.5 12H9.5\"/></svg>';\nlast.insertAdjacentElement(\"afterend\", sep);\nsep.insertAdjacentElement(\"afterend\", x);\nfunction wipe(then) {          // запасной путь: сервис-воркер не ответил — ключ стирает сама страница\n  try {\n    var r = indexedDB.open(C.db, 1);\n    r.onupgradeneeded = function () { r.result.createObjectStore(\"k\"); };\n    r.onerror = then;\n    r.onsuccess = function () {\n      var tx = r.result.transaction(\"k\", \"readwrite\");\n      tx.objectStore(\"k\").delete(\"key\");\n      tx.oncomplete = tx.onerror = tx.onabort = then;\n    };\n  } catch (e) { then(); }\n}\nx.addEventListener(\"click\", function () {\n  if (x.disabled) return;\n  x.disabled = true;\n  var done = 0;\n  function go() { if (done) return; done = 1; wipe(function () { location.replace(C.base || \"./\"); }); }\n  try { dispatchEvent(new Event(\"w1k-out\")); } catch (e) {}\n  var sw = navigator.serviceWorker && navigator.serviceWorker.controller;\n  if (!sw || !window.MessageChannel) return go();\n  var ch = new MessageChannel();\n  ch.port1.onmessage = go;\n  try { sw.postMessage(\"out\", [ch.port2]); } catch (e) { return go(); }\n  setTimeout(go, 3000);\n});\ndocument.addEventListener(\"click\", function (e) {\n  if (!m.hidden && !m.contains(e.target) && !b.contains(e.target)) hide();\n}, true);\ndocument.addEventListener(\"keydown\", function (e) {\n  if (e.key === \"Escape\" && !m.hidden) { e.stopPropagation(); hide(); b.focus(); }\n}, true);\n})();\n";
 const OWN = new Set([BASE + "sw.js", BASE + "404.html"]);
@@ -29,9 +34,10 @@ self.addEventListener("message", (e) => {
   }
   if (d === "out") {
     gone = true;
-    e.waitUntil(keyRead.then(idbDel).then(() => {
+    e.waitUntil(keyRead.then(() => idbDel("key")).then(() => idbPut("fresh", Date.now())).then(() => {
       st = null; index = null; stamped = {};
       if (e.ports[0]) e.ports[0].postMessage("ok");
+      return self.registration.update().catch(() => {});   // W1005: новая версия сервис-воркера — сразу
     }));
     return;
   }
@@ -42,41 +48,46 @@ self.addEventListener("message", (e) => {
   }
 });
 
-function idbGet() {
+function idbGet(name) {
   return new Promise((res) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore("k");
     r.onerror = () => res(null);
     r.onsuccess = () => {
-      const q = r.result.transaction("k").objectStore("k").get("key");
+      const q = r.result.transaction("k").objectStore("k").get(name);
       q.onsuccess = () => res(q.result || null);
       q.onerror = () => res(null);
     };
   });
 }
 
-function idbDel() {
+function idbSet(name, val) {          // val === undefined — удалить запись
   return new Promise((res) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore("k");
     r.onerror = () => res();
     r.onsuccess = () => {
       const tx = r.result.transaction("k", "readwrite");
-      tx.objectStore("k").delete("key");
+      if (val === undefined) tx.objectStore("k").delete(name); else tx.objectStore("k").put(val, name);
       tx.oncomplete = tx.onerror = tx.onabort = () => res();
     };
   });
 }
+const idbDel = (name) => idbSet(name), idbPut = (name, val) => idbSet(name, val);
 
 async function getKey() {
   if (st && Date.now() < st.exp) return st;
   st = null; index = null; stamped = {};
-  const v = await idbGet();
+  const v = await idbGet("key");
+  if (v && v.exp && Date.now() > v.exp) await idbDel("fresh");   // W1005: сутки входа после выхода прошли
   if (!v || !v.ck || !v.code || Date.now() > v.exp) return null;
   st = { key: await crypto.subtle.importKey("raw", v.ck, "AES-GCM", false, ["decrypt"]), idx: v.idx, code: v.code,
-         tid: v.tid, exp: v.exp };
+         tid: v.tid, exp: v.exp, fresh: !!(await idbGet("fresh")) };
   return st;
 }
+
+// W1005: после выхода — файл сверяется с сервером, а не берётся из кэша браузера
+const getD = (id, s) => fetch(BASE + "d/" + id + ".bin", s.fresh ? { cache: "no-cache" } : undefined);
 
 async function dec(buf, k) {
   const b = new Uint8Array(buf);
@@ -115,7 +126,7 @@ async function serve(req, u, ev) {
   if (fm) return file(fm, s, ix, ev);
   const f = ix.files[rel];
   if (!f) return text("Не найдено", 404);
-  const r = await fetch(BASE + "d/" + f[0] + ".bin");
+  const r = await getD(f[0], s);
   if (!r.ok) return text("Не загрузилось, обновите страницу", 502);
   let body = await dec(await r.arrayBuffer(), s.key);
   if (rel === "index.html" || /^slides\/\d\d\.html$/.test(rel)) body = inject(body, rel, s.code, ix);
@@ -176,7 +187,7 @@ async function file(m, s, ix, ev) {
   let body = stamped[ext];
   if (!body) {
     const t = ix.tpl[ext];
-    const r = await fetch(BASE + "d/" + t.id + ".bin");
+    const r = await getD(t.id, s);
     if (!r.ok) return text("Не загрузилось, обновите страницу", 502);
     const b = new Uint8Array(await dec(await r.arrayBuffer(), s.key));
     body = ext === "pdf" ? stampPdf(b, t, s.code) : stampPptx(b, t, s.code);
