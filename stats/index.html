@@ -76,6 +76,7 @@ th.r,td.r{text-align:right}
 .pw.open{border-style:solid;color:var(--ink)}
 .strip{display:grid;grid-template-columns:repeat(var(--n),9px);gap:2px}
 .strip i{display:block;height:16px;border-radius:2px;background:var(--q0)}
+.strip i.k,.legend i.k{background:var(--q0);box-shadow:inset 0 0 0 1.5px var(--q2)}
 .strip i.a{background:var(--q1)}.strip i.b{background:var(--q2)}.strip i.c{background:var(--q3)}.strip i.d{background:var(--q4)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;color:var(--mute);font-size:12px;margin-top:12px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
@@ -147,6 +148,7 @@ th.r,td.r{text-align:right}
       </tr></thead><tbody></tbody></table></div>
       <div class="legend" aria-label="Шкала времени на слайде">
         <span><i style="background:var(--q0)"></i>не смотрели</span>
+        <span><i class="k"></i>пролистали быстрее 0,8&nbsp;с</span>
         <span><i style="background:var(--q1)"></i>до 10 с</span>
         <span><i style="background:var(--q2)"></i>10–30 с</span>
         <span><i style="background:var(--q3)"></i>30–90 с</span>
@@ -246,6 +248,9 @@ function add(c, e) {
     var n = +e[3], ms = +e[4];
     if (!(n >= 1 && n <= NS) || !(ms >= 0 && ms <= CAP)) return;
     EV.push({ c: c, k: k, ts: ts, sid: String(e[2]), n: n, ms: ms, f: e[5] ? 1 : 0 });
+  } else if (k === "sk") {
+    var m = +e[3];
+    if (m >= 1 && m <= NS) EV.push({ c: c, k: k, ts: ts, sid: String(e[2]), n: m });
   }
 }
 
@@ -260,7 +265,7 @@ function compute() {
   var evs = EV.filter(function (x) { return x.ts >= cut; }).sort(function (a, b) { return a.ts - b.ts; });
   var per = new Map();
   cfg.codes.forEach(function (c) {
-    per.set(c.code, { c: c, last: 0, ins: 0, sids: new Set(), ms: 0, seen: new Set(), max: 0,
+    per.set(c.code, { c: c, last: 0, ins: 0, sids: new Set(), ms: 0, seen: new Set(), sk: new Set(), max: 0,
                       cells: new Array(NS).fill(0), pdf: 0, pptx: 0 });
   });
   var sl = []; for (var i = 1; i <= NS; i++) sl.push({ n: i, views: 0, ms: 0 });
@@ -281,6 +286,9 @@ function compute() {
       s.pdf++; if (on) { K.pdf++; feed.push({ ts: x.ts, c: x.c, a: "Открыл PDF", d: "" }); }
     } else if (x.k === "pptx") {
       s.pptx++; if (on) { K.pptx++; feed.push({ ts: x.ts, c: x.c, a: "Скачал PPTX", d: "" }); }
+    } else if (x.k === "sk") {
+      // листание быстрее 0,8 с: слайд открыт — в глубину, во время и рейтинг не идёт (W1001)
+      s.seen.add(x.n); s.sk.add(x.n); if (x.n > s.max) s.max = x.n;
     } else if (x.k === "sv") {
       s.ms += x.ms; s.cells[x.n - 1] += x.ms;
       if (x.f) { s.seen.add(x.n); if (x.n > s.max) s.max = x.n; }
@@ -372,13 +380,16 @@ function render() {
     tr.appendChild(el("td", "r num", num(s.sids.size)));
     tr.appendChild(el("td", "r num", s.ms ? dur(s.ms) : "—"));
     var dp = el("td", "r num", s.seen.size + " из " + NS);
-    if (s.max) dp.dataset.tip = "Открыл " + s.seen.size + " слайдов из " + NS + ", дальше всех — слайд " + pad(s.max);
+    var nsk = s.cells.filter(function (ms, i) { return !ms && s.sk.has(i + 1); }).length;
+    if (s.max) dp.dataset.tip = "Открыл " + s.seen.size + " слайдов из " + NS
+      + (nsk ? ", из них пролистал быстрее 0,8" + NB + "с" + NB + "— " + nsk : "") + ", дальше всех" + NB + "— слайд " + pad(s.max);
     tr.appendChild(dp);
     var ts = el("td"), st = el("div", "strip");
     st.style.setProperty("--n", NS);
     s.cells.forEach(function (ms, i) {
-      var c = el("i", step(ms));
-      c.dataset.tip = pad(i + 1) + " · " + title(i + 1) + NB + "— " + (ms ? dur(ms) : "не смотрели");
+      var k = !ms && s.sk.has(i + 1);
+      var c = el("i", k ? "k" : step(ms));
+      c.dataset.tip = pad(i + 1) + " · " + title(i + 1) + NB + "— " + (ms ? dur(ms) : k ? "пролистал быстрее 0,8" + NB + "с" : "не смотрели");
       st.appendChild(c);
     });
     ts.appendChild(st); tr.appendChild(ts);
