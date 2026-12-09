@@ -741,9 +741,10 @@ function renderKpis(R) {
     }
     return;
   }
-  var V = R.mine, ms = 0, pdf = 0, pptx = 0, ins = 0, browsers = new Set(), depth = [], full = 0;
+  var V = R.mine, ms = 0, pdf = 0, pptx = 0, ins = 0, browsers = new Set(), depth = [], full = 0, capN = 0;
   V.forEach(function (v) {
     ms += v.ms; pdf += v.pdf; pptx += v.pptx; ins += v.ins;
+    v.shows.forEach(function (s) { if (s.ms >= CAP - 500) capN++; });   // показ упёрся в предел 5 мин
     if (v.d) browsers.add(v.d);
     if (v.seen.size) depth.push(v.seen.size);
     if (v.seen.has(NS)) full++;
@@ -762,8 +763,16 @@ function renderKpis(R) {
   }
   kp.appendChild(kpi("visits", "Визиты", num(V.length), "",
     browsers.size ? "браузеров: " + browsers.size + " · входов по паролю: " + ins : "входов по паролю: " + num(ins), V.length));
-  kp.appendChild(kpi("time", "Время просмотра", ms ? dur(ms) : "0", "",
-    withView.length ? "медиана визита: " + dur(median(withView.map(function (v) { return v.ms; }))) : "просмотров нет", ms));
+  var tk = kpi("time", "Время просмотра", ms ? dur(ms) : "0", "",
+    (withView.length ? "медиана визита: " + dur(median(withView.map(function (v) { return v.ms; }))) : "просмотров нет") +
+    (capN ? " · " + capN + NB + plural(capN, "показ", "показа", "показов") + " на" + NB + "пределе 5" + NB + "мин" : ""), ms);
+  if (capN) {
+    tk.dataset.cap = capN;
+    tk.title = capN + NB + plural(capN, "показ слайда упёрся", "показа слайда упёрлись", "показов слайда упёрлись") +
+      " в" + NB + "предел 5" + NB + "минут: похоже, вкладку оставили открытой. Такой показ входит во" + NB + "время не" + NB +
+      "больше чем на" + NB + "5" + NB + "минут, но смотрели ли его на" + NB + "самом деле, не" + NB + "видно.";
+  }
+  kp.appendChild(tk);
   kp.appendChild(kpi("depth", "Глубина визита", depth.length ? String(Math.round(median(depth))) : "—", depth.length ? " из " + NS : "",
     depth.length ? "медиана; до последнего слайда — " + full + " из " + withView.length : "просмотров нет", depth.length ? median(depth) : 0));
   kp.appendChild(kpi("files", "Скачивания", num(pdf + pptx), "", "PDF: " + pdf + " · PPTX: " + pptx, pdf + "/" + pptx));
