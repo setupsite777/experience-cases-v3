@@ -289,6 +289,7 @@ details.fold .in{padding:0 20px 18px}
       <button type="button" data-p="7">7 дней</button>
       <button type="button" data-p="1">Сегодня</button>
     </div>
+    <div class="seg" id="vers" role="group" aria-label="Версия колоды" hidden></div>
     <span class="chip" id="chip" hidden><span id="chipt"></span><button type="button" id="chipx" aria-label="Показать все компании">×</button></span>
     <span class="sp"></span>
     <label class="swl" title="Визиты из браузера, помеченного внизу страницы как ваш"><input type="checkbox" id="hideOwn"><span class="tr"></span>Скрыть мои просмотры</label>
@@ -374,6 +375,7 @@ function b64e(u8) { var s = ""; for (var i = 0; i < u8.length; i += 0x8000) s +=
 
 var cfg = null, priv = null, byCode = new Map(), NS = 22;
 var seenC = new Set(), seenB = new Set(), since = "", EV = [], PK = [], bad = 0, foreign = 0;
+var ver = "";   // W1014: отбор по версии колоды, "" — все версии
 var sel = "", period = "all", busy = false, loaded = false, more = 30, dirty = true, VIS = [];
 var prevSeen = 0, prevT = 0, maxAt = 0, hideOwn = true, ownHere = false;
 try {
@@ -456,12 +458,13 @@ async function take(c) {
   seenB.add(p.b);
   var at = Date.parse(c.created_at) || 0, last = 0;
   if (at > maxAt) maxAt = at;
-  p.e.forEach(function (e) { var x = add(p.c, e, p.d, p.o, at); if (x && x.ts > last) last = x.ts; });
+  var s = p.s ? String(p.s) : "3";          // W1014: пакеты без метки шли до v3.1 — версия 3
+  p.e.forEach(function (e) { var x = add(p.c, e, p.d, p.o, at, s); if (x && x.ts > last) last = x.ts; });
   PK.push({ at: at, lag: last ? Math.max(0, at - last) : -1 });
 }
-function add(c, e, d, o, at) {
+function add(c, e, d, o, at, s) {
   if (!Array.isArray(e) || typeof e[1] !== "number" || typeof e[0] !== "string") return null;
-  var k = e[0], x = { c: c, k: k, ts: e[1], d: d ? String(d) : "", o: o ? 1 : 0, at: at };
+  var k = e[0], x = { c: c, k: k, ts: e[1], d: d ? String(d) : "", o: o ? 1 : 0, at: at, s: s || "3" };
   if (k === "in" || k === "pdf" || k === "pptx") { /* только время */ }
   else if (k === "open") { x.sid = String(e[2]); x.m = e[3] && typeof e[3] === "object" ? e[3] : {}; }
   else if (k === "sv") {
@@ -488,9 +491,9 @@ function visits() {
   ev.forEach(function (x) { if (x.k === "open" && !sidCode.has(x.sid)) sidCode.set(x.sid, x.c); });
   var open = new Map(), out = [];
   ev.forEach(function (x) {
-    var c = (x.sid && sidCode.get(x.sid)) || x.c, key = c + "|" + x.d + "|" + x.o, v = open.get(key);
+    var c = (x.sid && sidCode.get(x.sid)) || x.c, key = c + "|" + x.d + "|" + x.o + "|" + x.s, v = open.get(key);
     if (!v || x.ts - v.t1 > GAP) {
-      v = { c: c, d: x.d, t0: x.ts, t1: x.ts, ms: 0, seen: new Set(), sk: new Set(), cells: new Array(NS).fill(0), path: [],
+      v = { c: c, s: x.s, d: x.d, t0: x.ts, t1: x.ts, ms: 0, seen: new Set(), sk: new Set(), cells: new Array(NS).fill(0), path: [],
             ins: 0, pdf: 0, pptx: 0, dev: null, link: false, own: false, at: 0, cur: {}, shows: [] };
       open.set(key, v); out.push(v);
     }
@@ -594,7 +597,7 @@ function svg(id) {
 // ---- подсчёт для страницы
 function compute() {
   var all = visits(), cut = cutoff();
-  var vis = all.filter(function (v) { return v.t0 >= cut && !(hideOwn && v.own); });
+  var vis = all.filter(function (v) { return v.t0 >= cut && !(hideOwn && v.own) && (!ver || v.s === ver); });
   var per = new Map();
   cfg.codes.forEach(function (c) {
     per.set(c.code, { c: c, n: 0, ms: 0, seen: new Set(), sk: new Set(), cells: new Array(NS).fill(0), pdf: 0, pptx: 0, ins: 0,
@@ -960,7 +963,7 @@ function renderVisits(V) {
     tr.dataset.code = v.c; tr.dataset.seen = v.seen.size; tr.dataset.ms = v.ms; tr.dataset.own = v.own ? 1 : 0;
     tr.tabIndex = 0;
     var t = el("td", "num"); t.appendChild(document.createTextNode(rel(v.t0)));
-    t.dataset.tip = when(v.t0) + " – " + hm(new Date(v.t1)) + (v.d ? " · браузер № " + v.d : "");
+    t.dataset.tip = when(v.t0) + " – " + hm(new Date(v.t1)) + (v.d ? " · браузер № " + v.d : "") + " · версия " + v.s;
     tr.appendChild(t);
     tr.appendChild(el("td", null, who(v.c)));
     tr.appendChild(el("td", "r num", v.ms ? dur(v.ms) : "—"));
@@ -970,6 +973,7 @@ function renderVisits(V) {
     tr.appendChild(pt);
     tr.appendChild(el("td", "dev hm", device(v.dev)));
     var tg = el("td");
+    if (multi()) tg.appendChild(el("span", "tag", "v" + v.s));
     if (isNew(v)) tg.appendChild(el("span", "tag new", "новое"));
     if (v.link) tg.appendChild(el("span", "tag", "по ссылке на слайд"));
     if (v.pdf) tg.appendChild(el("span", "tag", "PDF"));
@@ -989,7 +993,7 @@ function renderLog() {
   var fb = $("#feed tbody"), cut = cutoff();
   fb.textContent = "";
   var NAMES = { "in": "Вход по паролю", open: "Открыл страницу", sv: "Показ слайда", sk: "Пролистал слайд", pdf: "Открыл PDF", pptx: "Скачал PPTX" };
-  var list = EV.filter(function (x) { return x.ts >= cut && (!sel || x.c === sel) && !(hideOwn && x.o); })
+  var list = EV.filter(function (x) { return x.ts >= cut && (!sel || x.c === sel) && !(hideOwn && x.o) && (!ver || x.s === ver); })
     .sort(function (a, b) { return b.ts - a.ts; }).slice(0, 200);
   if (!list.length) { var tr0 = el("tr"), td0 = el("td", "empty", "Событий за этот период нет"); td0.colSpan = 4; tr0.appendChild(td0); fb.appendChild(tr0); }
   list.forEach(function (x) {
@@ -1000,7 +1004,7 @@ function renderLog() {
     tr.appendChild(el("td", "num", when(x.ts)));
     tr.appendChild(el("td", null, who(x.c)));
     tr.appendChild(el("td", null, NAMES[x.k] || x.k));
-    tr.appendChild(el("td", "d", d + (x.o ? " · мой браузер" : "")));
+    tr.appendChild(el("td", "d", d + (x.o ? " · мой браузер" : "") + (multi() ? " · v" + x.s : "")));
     fb.appendChild(tr);
   });
 }
@@ -1052,7 +1056,10 @@ async function start(raw) {
   byCode = new Map(cfg.codes.map(function (c) { return [c.code, c]; }));
   NS = cfg.slides.length || 22;
   document.querySelectorAll(".ns").forEach(function (e) { e.textContent = NS; });
-  $("#deck").textContent = "Колода " + String(cfg.base || BASE).replace(/\//g, "") + " · " + NS + NB + "слайда";
+  $("#deck").textContent = multi()
+    ? "Колода experience-cases · версии " + cfg.vers.map(function (x) { return x.s; }).join(", ") + " · " + NS + NB + "слайда"
+    : "Колода " + String(cfg.base || BASE).replace(/\//g, "") + " · " + NS + NB + "слайда";
+  versUi();
   $("#gate").hidden = true; $("#app").hidden = false;
   ownHere = !!(await idb("get", "own"));
   ownUi();
@@ -1080,15 +1087,15 @@ function pick(code) {
 function csv() {
   var R = compute(), list = R.mine.slice().sort(function (a, b) { return a.t0 - b.t0; });
   var q = function (s) { s = String(s); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  var rows = [["Начало", "Конец", "Компания", "Код", "Браузер", "Время, с", "Слайдов открыто", "Путь", "PDF", "PPTX", "Устройство", "Мой"]];
+  var rows = [["Начало", "Конец", "Версия", "Компания", "Код", "Браузер", "Время, с", "Слайдов открыто", "Путь", "PDF", "PPTX", "Устройство", "Мой"]];
   list.forEach(function (v) {
-    rows.push([when(v.t0), when(v.t1), who(v.c), v.c, v.d || "", Math.round(v.ms / 1000), v.seen.size, path(v), v.pdf, v.pptx,
+    rows.push([when(v.t0), when(v.t1), v.s, who(v.c), v.c, v.d || "", Math.round(v.ms / 1000), v.seen.size, path(v), v.pdf, v.pptx,
                device(v.dev), v.own ? "да" : ""]);
   });
   var blob = new Blob(["﻿" + rows.map(function (r) { return r.map(q).join(";"); }).join("\r\n")], { type: "text/csv;charset=utf-8" });
   var a = el("a"), d = new Date();
   a.href = URL.createObjectURL(blob);
-  a.download = "visits-" + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + (sel ? "-" + sel : "") + ".csv";
+  a.download = "visits-" + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + (sel ? "-" + sel : "") + (ver ? "-v" + ver : "") + ".csv";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
   toast("CSV: " + list.length + NB + plural(list.length, "визит", "визита", "визитов"));
@@ -1119,6 +1126,26 @@ $("#eye").addEventListener("click", function () {
 $("#upd").addEventListener("click", refresh);
 $("#csv").addEventListener("click", csv);
 $("#out").addEventListener("click", function () { try { sessionStorage.removeItem(SK); } catch (e) {} location.reload(); });
+// W1014: версии колоды — одна статистика на все сайты версий; пакет помечен версией
+function multi() { return !!(cfg && cfg.vers && cfg.vers.length > 1); }
+function versUi() {
+  var box = $("#vers");
+  if (!multi()) { box.hidden = true; return; }
+  box.textContent = "";
+  [{ s: "", l: "Все версии" }].concat(cfg.vers.map(function (x) { return { s: x.s, l: "v" + x.s }; })).forEach(function (x) {
+    var b = el("button", null, x.l); b.type = "button"; b.dataset.v = x.s;
+    b.setAttribute("aria-pressed", x.s === ver ? "true" : "false");
+    box.appendChild(b);
+  });
+  box.hidden = false;
+}
+$("#vers").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-v]");
+  if (!b) return;
+  ver = b.dataset.v; more = 30;
+  this.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+  render();
+});
 $("#per").addEventListener("click", function (e) {
   var b = e.target.closest("button[data-p]");
   if (!b) return;
@@ -1155,7 +1182,7 @@ document.addEventListener("click", async function (e) {
   }
   if (e.target.closest("#invite")) {
     var c = byCode.get(sel);
-    if (c && await copy("Презентация: " + location.origin + BASE + "\nПароль: " + c.pw)) toast("Приглашение скопировано: ссылка и пароль");
+    if (c && await copy("Презентация: " + location.origin + (cfg.inv || BASE) + "\nПароль: " + c.pw)) toast("Приглашение скопировано: ссылка и пароль");
     return;
   }
   var s = e.target.closest("[data-sel]");
